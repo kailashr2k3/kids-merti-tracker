@@ -1,0 +1,523 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Kids Merits</title>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4"></script>
+  <style>
+    body { font-family: system-ui, Arial; margin: 16px; max-width: 1100px; }
+    h1 { margin: 0 0 12px; }
+    .row { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+    .card { border: 1px solid #ddd; border-radius: 8px; padding: 12px; }
+    .muted { color: #666; font-size: 0.95rem; }
+    label { display:block; margin-top: 8px; }
+    input, select, button, textarea { width: 100%; padding: 8px; margin-top: 4px; box-sizing: border-box; }
+    button { cursor: pointer; }
+    ul { padding-left: 18px; }
+    .checks { display: grid; grid-template-columns: 1fr; gap: 6px; margin-top: 10px; }
+    .check-item { display:flex; align-items:center; gap: 8px; padding: 6px; border: 1px solid #eee; border-radius: 6px; }
+    .check-item input { width: auto; margin: 0; }
+    .pill { display:inline-block; padding: 2px 8px; border: 1px solid #ddd; border-radius: 999px; font-size: 0.9rem; }
+    .split { display:flex; gap: 10px; align-items:center; }
+    .split > * { flex: 1; }
+    .danger { color: #b00020; }
+    .ok { color: #0b6b0b; }
+    .small { font-size: 0.9rem; }
+    @media (max-width: 900px) { .row { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+  <h1>Kids Merits</h1>
+  <div class="muted">Weekly reset happens automatically (week starts Monday). Dashboard shows <b>this week</b> only.</div>
+
+  <div class="card" style="margin-top: 12px;">
+    <h3 style="margin:0 0 8px;">Login</h3>
+    <div class="split">
+      <div>
+        <label>Email</label>
+        <input id="email" type="email" placeholder="you@example.com" />
+      </div>
+      <div style="display:flex; align-items:end;">
+        <button id="btnLogin">Send magic link</button>
+      </div>
+    </div>
+    <div id="authStatus" class="small muted" style="margin-top:8px;"></div>
+  </div>
+
+  <div class="row" style="margin-top: 16px;">
+    <div class="card">
+      <h3 style="margin:0 0 8px;">Dashboard (This Week)</h3>
+      <div id="weekMeta" class="muted small"></div>
+      <ul id="scoreList"></ul>
+      <div class="muted small">Tip: The “leader” is simply highest points this week.</div>
+    </div>
+
+    <div class="card">
+      <h3 style="margin:0 0 8px;">Category Graph (This Week)</h3>
+      <label>Kid</label>
+      <select id="kidForChart"></select>
+      <canvas id="catChart" height="150"></canvas>
+      <div class="muted small">Shows category points accumulated in the current week.</div>
+    </div>
+  </div>
+
+  <div class="row" style="margin-top: 16px;">
+    <div class="card">
+      <h3 style="margin:0 0 8px;">Admin: Daily Log</h3>
+      <div class="muted small">Pick a kid and tick the merits done today (each = 1 point, no negatives).</div>
+
+      <label>Date</label>
+      <input id="entryDate" type="date" />
+
+      <label>Kid</label>
+      <select id="kidForEntry"></select>
+
+      <label>Note (optional)</label>
+      <textarea id="note" rows="2" placeholder="Any notes for today..."></textarea>
+
+      <div style="margin-top:10px;" class="split">
+        <button id="btnLoadChecklist">Load checklist</button>
+        <button id="btnSave">Save</button>
+      </div>
+
+      <div id="checklist" class="checks"></div>
+      <div id="saveStatus" class="small" style="margin-top:8px;"></div>
+    </div>
+
+    <div class="card">
+      <h3 style="margin:0 0 8px;">Rewards (Optional)</h3>
+      <div class="muted small">
+        Redeem points against <b>this week</b>. Redemptions reduce the “available points” shown here.
+      </div>
+
+      <label>Kid</label>
+      <select id="kidForRewards"></select>
+
+      <label>Reward</label>
+      <select id="rewardPick"></select>
+
+      <label>Qty</label>
+      <input id="rewardQty" type="number" min="1" value="1"/>
+
+      <button id="btnRedeem" style="margin-top:10px;">Redeem</button>
+      <div id="rewardStatus" class="small" style="margin-top:8px;"></div>
+
+      <hr style="border:none; border-top:1px solid #eee; margin: 12px 0;" />
+      <div><b>This week:</b> <span id="availablePoints" class="pill">0 available</span></div>
+      <div class="muted small" style="margin-top:6px;">Redemptions list:</div>
+      <ul id="redeemList"></ul>
+    </div>
+  </div>
+
+<script>
+  // ============================
+  // CONFIG
+  // ============================
+  const SUPABASE_URL = "https://movwwykswrzuosgdabbb.supabase.co";
+  const SUPABASE_ANON_KEY = "sb_publishable_4xK0SZH3ek9DCdwf8dIqzg_0VuBb8MS";
+  const supabase = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+
+  // ============================
+  // STATE
+  // ============================
+  let kids = [];
+  let categories = [];
+  let rewards = [];
+  let catChart;
+
+  function ymdTodaySydney() {
+    // For the date picker, use local browser date (you are in Sydney anyway).
+    // If you travel, you can still pick the date manually.
+    const d = new Date();
+    const yyyy = d.getFullYear();
+    const mm = String(d.getMonth() + 1).padStart(2, '0');
+    const dd = String(d.getDate()).padStart(2, '0');
+    return `${yyyy}-${mm}-${dd}`;
+  }
+
+  function weekStartMonday(d) {
+    // d is Date
+    const date = new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()));
+    const day = date.getUTCDay(); // 0=Sun,1=Mon..6=Sat
+    const diff = (day === 0 ? -6 : 1 - day); // move back to Monday
+    date.setUTCDate(date.getUTCDate() + diff);
+    const yyyy = date.getUTCFullYear();
+    const mm = String(date.getUTCMonth() + 1).padStart(2, '0');
+    const dd = String(date.getUTCDate()).padStart(2, '0');
+    return `${yyyy}-${mm}-${dd}`;
+  }
+
+  function weekRangeText(weekStartStr) {
+    const ws = new Date(weekStartStr + "T00:00:00");
+    const we = new Date(ws);
+    we.setDate(we.getDate() + 6);
+    return `${weekStartStr} to ${we.toISOString().slice(0,10)} (Mon–Sun)`;
+  }
+
+  async function requireAuth() {
+    const { data: { session } } = await supabase.auth.getSession();
+    const el = document.getElementById('authStatus');
+    if (!session) {
+      el.innerHTML = '<span class="danger">Not logged in.</span> Dashboard and Admin will not load until you login.';
+      return false;
+    }
+    el.innerHTML = `<span class="ok">Logged in.</span> ${session.user.email}`;
+    return true;
+  }
+
+  // ============================
+  // LOADERS
+  // ============================
+  async function loadKids() {
+    const { data, error } = await supabase
+      .from('kids')
+      .select('id,name,sort_order,is_active')
+      .eq('is_active', true)
+      .order('sort_order', { ascending: true });
+
+    if (error) throw error;
+    kids = data || [];
+
+    const selects = ['kidForChart', 'kidForEntry', 'kidForRewards'].map(id => document.getElementById(id));
+    selects.forEach(sel => {
+      sel.innerHTML = kids.map(k => `<option value="${k.id}">${k.name}</option>`).join('');
+    });
+  }
+
+  async function loadCategories() {
+    const { data, error } = await supabase
+      .from('merit_categories')
+      .select('id,title,points,sort_order,is_active')
+      .eq('is_active', true)
+      .order('sort_order', { ascending: true });
+
+    if (error) throw error;
+    categories = data || [];
+  }
+
+  async function loadRewards() {
+    const { data, error } = await supabase
+      .from('reward_catalog')
+      .select('id,title,cost_points,sort_order,is_active')
+      .eq('is_active', true)
+      .order('sort_order', { ascending: true });
+
+    if (error) throw error;
+    rewards = data || [];
+    document.getElementById('rewardPick').innerHTML =
+      rewards.map(r => `<option value="${r.id}">${r.title} (${r.cost_points} pts)</option>`).join('');
+  }
+
+  // ============================
+  // DASHBOARD (weekly points)
+  // ============================
+  async function loadDashboard() {
+    const today = new Date();
+    const ws = weekStartMonday(today);
+    document.getElementById('weekMeta').textContent = `Week: ${weekRangeText(ws)}`;
+
+    // weekly totals per kid
+    const { data: weekly, error } = await supabase
+      .from('v_weekly_points')
+      .select('kid_id,week_start,points')
+      .eq('week_start', ws);
+
+    if (error) throw error;
+
+    const map = new Map();
+    (weekly || []).forEach(r => map.set(r.kid_id, Number(r.points || 0)));
+
+    const scored = kids.map(k => ({
+      ...k,
+      points: map.get(k.id) || 0
+    })).sort((a,b) => b.points - a.points);
+
+    const leader = scored[0]?.points ?? 0;
+    const list = scored.map((k, idx) => {
+      const isLeader = k.points === leader && leader > 0;
+      return `<li><b>${k.name}</b>: ${k.points} ${isLeader ? '<span class="pill">Leader</span>' : ''}</li>`;
+    }).join('');
+
+    document.getElementById('scoreList').innerHTML = list || '<li>No points yet this week.</li>';
+  }
+
+  // ============================
+  // CATEGORY CHART (weekly category points)
+  // ============================
+  async function loadCategoryChart() {
+    const kidId = document.getElementById('kidForChart').value;
+    const ws = weekStartMonday(new Date());
+
+    const { data, error } = await supabase
+      .from('v_weekly_category_points')
+      .select('category_id,points,week_start,kid_id')
+      .eq('kid_id', kidId)
+      .eq('week_start', ws);
+
+    if (error) throw error;
+
+    const pointsByCat = new Map();
+    (data || []).forEach(r => pointsByCat.set(r.category_id, Number(r.points || 0)));
+
+    const labels = categories.map(c => c.title);
+    const values = categories.map(c => pointsByCat.get(c.id) || 0);
+
+    const ctx = document.getElementById('catChart');
+    if (catChart) catChart.destroy();
+
+    catChart = new Chart(ctx, {
+      type: 'bar',
+      data: {
+        labels,
+        datasets: [{ label: 'Points', data: values }]
+      },
+      options: {
+        responsive: true,
+        plugins: { legend: { display: false } },
+        scales: { y: { beginAtZero: true, ticks: { precision: 0 } } }
+      }
+    });
+  }
+
+  // ============================
+  // ADMIN CHECKLIST
+  // ============================
+  async function loadChecklistForKidAndDate() {
+    const kidId = document.getElementById('kidForEntry').value;
+    const entryDate = document.getElementById('entryDate').value;
+
+    // Find existing log (if any)
+    const { data: logRows, error: logErr } = await supabase
+      .from('daily_merit_logs')
+      .select('id,kid_id,entry_date,note')
+      .eq('kid_id', kidId)
+      .eq('entry_date', entryDate)
+      .limit(1);
+
+    if (logErr) throw logErr;
+
+    const log = (logRows || [])[0];
+    document.getElementById('note').value = log?.note || '';
+
+    let checkedCategoryIds = new Set();
+    if (log?.id) {
+      const { data: itemRows, error: itemErr } = await supabase
+        .from('daily_merit_items')
+        .select('category_id')
+        .eq('log_id', log.id);
+
+      if (itemErr) throw itemErr;
+      checkedCategoryIds = new Set((itemRows || []).map(x => x.category_id));
+    }
+
+    const wrap = document.getElementById('checklist');
+    wrap.innerHTML = categories.map(c => {
+      const checked = checkedCategoryIds.has(c.id) ? 'checked' : '';
+      return `
+        <div class="check-item">
+          <input type="checkbox" data-category-id="${c.id}" ${checked} />
+          <div style="flex:1;">
+            <div><b>${c.title}</b></div>
+            <div class="muted small">${c.points} point</div>
+          </div>
+        </div>
+      `;
+    }).join('');
+  }
+
+  async function saveDailyLog() {
+    const kidId = document.getElementById('kidForEntry').value;
+    const entryDate = document.getElementById('entryDate').value;
+    const note = document.getElementById('note').value?.trim() || null;
+
+    const boxes = Array.from(document.querySelectorAll('#checklist input[type="checkbox"]'));
+    const selected = boxes.filter(b => b.checked).map(b => b.getAttribute('data-category-id'));
+
+    const status = document.getElementById('saveStatus');
+    status.textContent = 'Saving...';
+
+    // Upsert header log
+    const { data: logUpsert, error: logErr } = await supabase
+      .from('daily_merit_logs')
+      .upsert({ kid_id: kidId, entry_date: entryDate, note }, { onConflict: 'kid_id,entry_date' })
+      .select('id')
+      .single();
+
+    if (logErr) { status.innerHTML = `<span class="danger">${logErr.message}</span>`; return; }
+    const logId = logUpsert.id;
+
+    // Simplest approach: delete existing items then insert selected
+    const { error: delErr } = await supabase
+      .from('daily_merit_items')
+      .delete()
+      .eq('log_id', logId);
+
+    if (delErr) { status.innerHTML = `<span class="danger">${delErr.message}</span>`; return; }
+
+    if (selected.length > 0) {
+      const rows = selected.map(catId => ({ log_id: logId, category_id: catId, points_awarded: 1 }));
+      const { error: insErr } = await supabase
+        .from('daily_merit_items')
+        .insert(rows);
+
+      if (insErr) { status.innerHTML = `<span class="danger">${insErr.message}</span>`; return; }
+    }
+
+    status.innerHTML = `<span class="ok">Saved.</span> ${selected.length} points logged for the day.`;
+
+    // Refresh dashboard + charts + rewards availability
+    await loadDashboard();
+    await loadCategoryChart();
+    await loadRewardsPanel();
+  }
+
+  // ============================
+  // REWARDS
+  // ============================
+  async function loadRewardsPanel() {
+    const kidId = document.getElementById('kidForRewards').value;
+    const ws = weekStartMonday(new Date());
+
+    const { data: weekly, error: wErr } = await supabase
+      .from('v_weekly_points')
+      .select('points')
+      .eq('kid_id', kidId)
+      .eq('week_start', ws)
+      .limit(1);
+
+    if (wErr) throw wErr;
+
+    const earned = Number((weekly || [])[0]?.points || 0);
+
+    const { data: reds, error: rErr } = await supabase
+      .from('merit_redemptions')
+      .select('id,qty,note,created_at,week_start,reward_catalog(title,cost_points)')
+      .eq('kid_id', kidId)
+      .eq('week_start', ws)
+      .order('created_at', { ascending: false });
+
+    if (rErr) throw rErr;
+
+    const spent = (reds || []).reduce((sum, x) => {
+      const cost = Number(x.reward_catalog?.cost_points || 0);
+      return sum + cost * Number(x.qty || 1);
+    }, 0);
+
+    const available = Math.max(0, earned - spent);
+    document.getElementById('availablePoints').textContent = `${available} available`;
+
+    const list = (reds || []).map(x => {
+      const title = x.reward_catalog?.title || 'Reward';
+      const cost = Number(x.reward_catalog?.cost_points || 0) * Number(x.qty || 1);
+      return `<li>${title} × ${x.qty} = ${cost} pts</li>`;
+    }).join('');
+    document.getElementById('redeemList').innerHTML = list || '<li>No redemptions this week.</li>';
+
+    return { earned, spent, available, ws };
+  }
+
+  async function redeemReward() {
+    const kidId = document.getElementById('kidForRewards').value;
+    const rewardId = document.getElementById('rewardPick').value;
+    const qty = Math.max(1, Number(document.getElementById('rewardQty').value || 1));
+    const status = document.getElementById('rewardStatus');
+
+    status.textContent = 'Redeeming...';
+
+    const panel = await loadRewardsPanel();
+    const reward = rewards.find(r => r.id === rewardId);
+    const cost = (reward?.cost_points || 0) * qty;
+
+    if (cost > panel.available) {
+      status.innerHTML = `<span class="danger">Not enough points.</span> Need ${cost}, have ${panel.available}.`;
+      return;
+    }
+
+    const { error } = await supabase
+      .from('merit_redemptions')
+      .insert({
+        kid_id: kidId,
+        reward_id: rewardId,
+        week_start: panel.ws,
+        qty
+      });
+
+    if (error) { status.innerHTML = `<span class="danger">${error.message}</span>`; return; }
+
+    status.innerHTML = `<span class="ok">Redeemed.</span>`;
+    await loadRewardsPanel();
+    await loadDashboard();
+  }
+
+  // ============================
+  // AUTH UI
+  // ============================
+  async function sendMagicLink() {
+    const email = document.getElementById('email').value.trim();
+    if (!email) return;
+
+    const { error } = await supabase.auth.signInWithOtp({
+      email,
+      options: {
+        // IMPORTANT: set this to your GitHub Pages URL after deployment:
+        // redirectTo: "https://YOUR_GITHUB_USERNAME.github.io/kids-merits/"
+      }
+    });
+
+    const el = document.getElementById('authStatus');
+    if (error) el.innerHTML = `<span class="danger">${error.message}</span>`;
+    else el.innerHTML = `<span class="ok">Magic link sent.</span> Check your email.`;
+  }
+
+  // ============================
+  // INIT
+  // ============================
+  async function init() {
+    document.getElementById('entryDate').value = ymdTodaySydney();
+
+    document.getElementById('btnLogin').addEventListener('click', sendMagicLink);
+    document.getElementById('btnLoadChecklist').addEventListener('click', loadChecklistForKidAndDate);
+    document.getElementById('btnSave').addEventListener('click', saveDailyLog);
+
+    document.getElementById('kidForChart').addEventListener('change', loadCategoryChart);
+    document.getElementById('kidForRewards').addEventListener('change', loadRewardsPanel);
+    document.getElementById('btnRedeem').addEventListener('click', redeemReward);
+
+    supabase.auth.onAuthStateChange(async () => {
+      const ok = await requireAuth();
+      if (!ok) return;
+
+      await loadKids();
+      await loadCategories();
+      await loadRewards();
+
+      await loadDashboard();
+      await loadCategoryChart();
+      await loadChecklistForKidAndDate();
+      await loadRewardsPanel();
+    });
+
+    // On page load, try session
+    const ok = await requireAuth();
+    if (ok) {
+      await loadKids();
+      await loadCategories();
+      await loadRewards();
+
+      await loadDashboard();
+      await loadCategoryChart();
+      await loadChecklistForKidAndDate();
+      await loadRewardsPanel();
+    }
+  }
+
+  init().catch(err => {
+    console.error(err);
+    const el = document.getElementById('authStatus');
+    el.innerHTML = `<span class="danger">Error:</span> ${err.message}`;
+  });
+</script>
+</body>
+</html>
