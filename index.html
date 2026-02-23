@@ -117,7 +117,7 @@
   // ============================
   const SUPABASE_URL = "https://movwwykswrzuosgdabbb.supabase.co";
   const SUPABASE_ANON_KEY = "sb_publishable_4xK0SZH3ek9DCdwf8dIqzg_0VuBb8MS";
-  const supabase = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+  const supBa = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 
   // ============================
   // STATE
@@ -157,7 +157,7 @@
   }
 
   async function requireAuth() {
-    const { data: { session } } = await supabase.auth.getSession();
+    const { data: { session } } = await supBa.auth.getSession();
     const el = document.getElementById('authStatus');
     if (!session) {
       el.innerHTML = '<span class="danger">Not logged in.</span> Dashboard and Admin will not load until you login.';
@@ -171,7 +171,7 @@
   // LOADERS
   // ============================
   async function loadKids() {
-    const { data, error } = await supabase
+    const { data, error } = await supBa
       .from('kids')
       .select('id,name,sort_order,is_active')
       .eq('is_active', true)
@@ -187,7 +187,7 @@
   }
 
   async function loadCategories() {
-    const { data, error } = await supabase
+    const { data, error } = await supBa
       .from('merit_categories')
       .select('id,title,points,sort_order,is_active')
       .eq('is_active', true)
@@ -198,7 +198,7 @@
   }
 
   async function loadRewards() {
-    const { data, error } = await supabase
+    const { data, error } = await supBa
       .from('reward_catalog')
       .select('id,title,cost_points,sort_order,is_active')
       .eq('is_active', true)
@@ -219,7 +219,7 @@
     document.getElementById('weekMeta').textContent = `Week: ${weekRangeText(ws)}`;
 
     // weekly totals per kid
-    const { data: weekly, error } = await supabase
+    const { data: weekly, error } = await supBa
       .from('v_weekly_points')
       .select('kid_id,week_start,points')
       .eq('week_start', ws);
@@ -250,7 +250,7 @@
     const kidId = document.getElementById('kidForChart').value;
     const ws = weekStartMonday(new Date());
 
-    const { data, error } = await supabase
+    const { data, error } = await supBa
       .from('v_weekly_category_points')
       .select('category_id,points,week_start,kid_id')
       .eq('kid_id', kidId)
@@ -289,7 +289,7 @@
     const entryDate = document.getElementById('entryDate').value;
 
     // Find existing log (if any)
-    const { data: logRows, error: logErr } = await supabase
+    const { data: logRows, error: logErr } = await supBa
       .from('daily_merit_logs')
       .select('id,kid_id,entry_date,note')
       .eq('kid_id', kidId)
@@ -303,7 +303,7 @@
 
     let checkedCategoryIds = new Set();
     if (log?.id) {
-      const { data: itemRows, error: itemErr } = await supabase
+      const { data: itemRows, error: itemErr } = await supBa
         .from('daily_merit_items')
         .select('category_id')
         .eq('log_id', log.id);
@@ -339,7 +339,7 @@
     status.textContent = 'Saving...';
 
     // Upsert header log
-    const { data: logUpsert, error: logErr } = await supabase
+    const { data: logUpsert, error: logErr } = await supBa
       .from('daily_merit_logs')
       .upsert({ kid_id: kidId, entry_date: entryDate, note }, { onConflict: 'kid_id,entry_date' })
       .select('id')
@@ -349,7 +349,7 @@
     const logId = logUpsert.id;
 
     // Simplest approach: delete existing items then insert selected
-    const { error: delErr } = await supabase
+    const { error: delErr } = await supBa
       .from('daily_merit_items')
       .delete()
       .eq('log_id', logId);
@@ -358,7 +358,7 @@
 
     if (selected.length > 0) {
       const rows = selected.map(catId => ({ log_id: logId, category_id: catId, points_awarded: 1 }));
-      const { error: insErr } = await supabase
+      const { error: insErr } = await supBa
         .from('daily_merit_items')
         .insert(rows);
 
@@ -380,7 +380,7 @@
     const kidId = document.getElementById('kidForRewards').value;
     const ws = weekStartMonday(new Date());
 
-    const { data: weekly, error: wErr } = await supabase
+    const { data: weekly, error: wErr } = await supBa
       .from('v_weekly_points')
       .select('points')
       .eq('kid_id', kidId)
@@ -391,7 +391,7 @@
 
     const earned = Number((weekly || [])[0]?.points || 0);
 
-    const { data: reds, error: rErr } = await supabase
+    const { data: reds, error: rErr } = await supBa
       .from('merit_redemptions')
       .select('id,qty,note,created_at,week_start,reward_catalog(title,cost_points)')
       .eq('kid_id', kidId)
@@ -435,7 +435,7 @@
       return;
     }
 
-    const { error } = await supabase
+    const { error } = await supBa
       .from('merit_redemptions')
       .insert({
         kid_id: kidId,
@@ -458,7 +458,7 @@
     const email = document.getElementById('email').value.trim();
     if (!email) return;
 
-    const { error } = await supabase.auth.signInWithOtp({
+    const { error } = await supBa.auth.signInWithOtp({
       email,
       options: {
         // IMPORTANT: set this to your GitHub Pages URL after deployment:
@@ -485,7 +485,7 @@
     document.getElementById('kidForRewards').addEventListener('change', loadRewardsPanel);
     document.getElementById('btnRedeem').addEventListener('click', redeemReward);
 
-    supabase.auth.onAuthStateChange(async () => {
+    supBa.auth.onAuthStateChange(async () => {
       const ok = await requireAuth();
       if (!ok) return;
 
